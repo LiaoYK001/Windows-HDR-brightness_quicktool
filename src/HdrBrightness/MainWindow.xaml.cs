@@ -1,40 +1,35 @@
 using System;
 using System.ComponentModel;
 using System.Linq;
-using System.Runtime.InteropServices;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Interop;
+using System.Windows.Markup;
 using System.Windows.Threading;
-using Drawing = System.Drawing;
-using Forms = System.Windows.Forms;
 
 namespace HdrBrightness;
 
 public partial class MainWindow : Window
 {
-    private const string HotkeyHelp = "Ctrl+Alt+B 打开 · Ctrl+Alt+PageUp / PageDown 调节";
     private const int DisplayChangeMessage = 0x007E;
-    private const int HotkeyMessage = 0x0312;
-    private const int OpenPanelId = 1;
-    private const int IncreaseId = 2;
-    private const int DecreaseId = 3;
-    private const uint ControlAltNoRepeat = 0x4003;
     private const int BrightnessStep = 5;
 
-    private readonly Forms.NotifyIcon trayIcon;
-    private readonly Drawing.Icon appIcon;
-    private readonly Forms.ContextMenuStrip trayMenu;
-    private readonly IntPtr hwnd;
+    private readonly nint tray;
     private readonly DispatcherTimer writeDelay;
     private readonly DispatcherTimer displayChangeDelay;
     private Preferences preferences = Preferences.Load();
     private (HdrDisplay Display, int Percent)? pendingWrite;
+    private nint hwnd;
+    private int hotkeyError;
+    private bool startupError;
+    private bool settingsError;
     private bool updatingUi = true;
-    private bool exiting;
+    private bool closing;
 
-    public MainWindow()
+    internal MainWindow(nint tray)
     {
+        this.tray = tray;
         InitializeComponent();
 
         writeDelay = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(110) };
@@ -43,31 +38,26 @@ public partial class MainWindow : Window
         displayChangeDelay.Tick += (_, _) =>
         {
             displayChangeDelay.Stop();
-            if (IsVisible)
-                RefreshDisplays();
+            RefreshDisplays();
         };
 
+        hotkeyError = TrayMessages.Send(tray, TrayMessages.GetHotkeyError);
+        HotkeysToggle.IsChecked = preferences.HotkeysEnabled && hotkeyError == 0;
+        startupError = !StartupRegistration.TryRead(out bool startup);
+        StartupToggle.IsChecked = startup;
+        ApplyLanguage();
+    }
+
+    internal bool RegisterWithTray()
+    {
         hwnd = new WindowInteropHelper(this).EnsureHandle();
         HwndSource.FromHwnd(hwnd).AddHook(HandleMessage);
-        appIcon = Drawing.Icon.ExtractAssociatedIcon(Environment.ProcessPath!) ?? (Drawing.Icon)Drawing.SystemIcons.Application.Clone();
-        trayMenu = new Forms.ContextMenuStrip();
-        trayMenu.Items.Add("打开亮度面板", null, (_, _) => OpenPanel());
-        trayMenu.Items.Add("退出", null, (_, _) => ExitApp());
-        trayIcon = new Forms.NotifyIcon { Icon = appIcon, Text = Title, ContextMenuStrip = trayMenu, Visible = true };
-        trayIcon.MouseClick += (_, e) =>
-        {
-            if (e.Button == Forms.MouseButtons.Left)
-                OpenPanel();
-        };
-
-        if (preferences.HotkeysEnabled)
-            ConfigureHotkeys(true);
-        updatingUi = false;
+        return TrayMessages.Send(tray, TrayMessages.PanelReady, hwnd) == 0;
     }
 
     internal void OpenPanel()
     {
-        if (exiting)
+        if (closing)
             return;
         RefreshDisplays();
         if (!IsVisible)
@@ -85,12 +75,8 @@ public partial class MainWindow : Window
 
     protected override void OnClosing(CancelEventArgs e)
     {
-        if (!exiting)
-        {
-            e.Cancel = true;
-            ApplyPending();
-            Hide();
-        }
+        closing = true;
+        ApplyPending();
         base.OnClosing(e);
     }
 
@@ -98,46 +84,129 @@ public partial class MainWindow : Window
     {
         writeDelay.Stop();
         displayChangeDelay.Stop();
-        UnregisterHotkeys();
-        trayIcon.Dispose();
-        trayMenu.Dispose();
-        appIcon.Dispose();
+        TrayMessages.PostMessageW(tray, TrayMessages.PanelClosed, hwnd);
         base.OnClosed(e);
     }
 
     private void RefreshClicked(object sender, RoutedEventArgs e) => RefreshDisplays();
-    private void ExitClicked(object sender, RoutedEventArgs e) => ExitApp();
+
+    private void ExitClicked(object sender, RoutedEventArgs e)
+    {
+        TrayMessages.PostMessageW(tray, TrayMessages.Quit);
+        Close();
+    }
+
     private void DimClicked(object sender, RoutedEventArgs e) => Adjust(-BrightnessStep);
     private void BrightenClicked(object sender, RoutedEventArgs e) => Adjust(BrightnessStep);
-    private void HotkeysClicked(object sender, RoutedEventArgs e) => ConfigureHotkeys(HotkeysToggle.IsChecked == true);
+
+    private void HotkeysClicked(object sender, RoutedEventArgs e)
+    {
+        bool enabled = HotkeysToggle.IsChecked == true;
+        hotkeyError = TrayMessages.Send(tray, TrayMessages.SetHotkeys, enabled ? 1 : 0);
+        if (hotkeyError != 0)
+            HotkeysToggle.IsChecked = false;
+        else if (!SavePreferences(preferences with { HotkeysEnabled = enabled }))
+        {
+            HotkeysToggle.IsChecked = preferences.HotkeysEnabled;
+            hotkeyError = TrayMessages.Send(tray, TrayMessages.SetHotkeys, preferences.HotkeysEnabled ? 1 : 0);
+            if (hotkeyError != 0)
+                HotkeysToggle.IsChecked = false;
+        }
+        UpdateSettingsText();
+    }
+
+    private void StartupClicked(object sender, RoutedEventArgs e)
+    {
+        bool enabled = StartupToggle.IsChecked == true;
+        startupError = !StartupRegistration.TrySet(enabled);
+        if (startupError)
+            StartupToggle.IsChecked = StartupRegistration.TryRead(out bool actual) ? actual : !enabled;
+        UpdateSettingsText();
+    }
+
+    private void LanguageChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (updatingUi)
+            return;
+
+        if (SavePreferences(preferences with { Language = InterfaceLanguage.SelectedIndex == 1 ? "en" : "zh-CN" }))
+            TrayMessages.PostMessageW(tray, TrayMessages.UpdateLanguage);
+        ApplyLanguage();
+        RefreshDisplays();
+    }
+
+    private bool SavePreferences(Preferences next)
+    {
+        if (preferences == next)
+            return true;
+        settingsError = !next.TrySave();
+        if (!settingsError)
+            preferences = next;
+        UpdateSettingsText();
+        return !settingsError;
+    }
+
+    private string Text(string chinese, string english) => preferences.IsEnglish ? english : chinese;
+
+    private void ApplyLanguage()
+    {
+        updatingUi = true;
+        Language = XmlLanguage.GetLanguage(Text("zh-CN", "en-US"));
+        InterfaceLanguage.SelectedIndex = preferences.IsEnglish ? 1 : 0;
+        Title = TrayMessages.Title(preferences.IsEnglish);
+        Heading.Text = Text("SDR 内容亮度", "SDR content brightness");
+        DisplayLabel.Text = Text("HDR 显示器", "HDR display");
+        WhiteLevelLabel.Text = Text("白电平", "White level");
+        RefreshButton.Content = Text("刷新", "Refresh");
+        AutomationProperties.SetName(RefreshButton, Text("刷新 HDR 显示器", "Refresh HDR displays"));
+        AutomationProperties.SetName(DimButton, Text("降低亮度 5 个百分点", "Decrease brightness by 5 percentage points"));
+        AutomationProperties.SetName(BrightenButton, Text("提高亮度 5 个百分点", "Increase brightness by 5 percentage points"));
+        AutomationProperties.SetName(BrightnessSlider, Text("SDR 内容亮度百分比", "SDR content brightness percentage"));
+        HotkeysToggle.Content = Text("启用全局快捷键", "Enable global hotkeys");
+        StartupToggle.Content = Text("随 Windows 登录启动", "Start at Windows sign-in");
+        LanguageLabel.Text = Text("界面语言", "Language");
+        ExitButton.Content = TrayMessages.ExitLabel(preferences.IsEnglish);
+        TrayHint.Text = Text("关闭窗口后可从系统托盘打开", "Reopen the panel from the system tray");
+        UpdateSettingsText();
+        updatingUi = false;
+    }
+
+    private void UpdateSettingsText()
+    {
+        HotkeyHint.Text = hotkeyError == 0
+            ? Text("Ctrl+Alt+B 打开 · Ctrl+Alt+PageUp / PageDown 调节",
+                   "Ctrl+Alt+B to open · Ctrl+Alt+PageUp / PageDown to adjust")
+            : Text($"无法注册全局快捷键（Windows 错误 {hotkeyError}）。",
+                   $"Could not register global hotkeys (Windows error {hotkeyError}).");
+        StartupHint.Text = startupError
+            ? Text("无法读取或更改登录启动设置。", "Could not read or change the startup setting.")
+            : Text("登录后直接进入系统托盘。", "Starts in the system tray when you sign in.");
+        SettingsStatus.Text = Text("无法保存偏好。", "Could not save preferences.");
+        SettingsStatus.Visibility = settingsError ? Visibility.Visible : Visibility.Collapsed;
+    }
 
     private void RefreshDisplays()
     {
         ApplyPending();
-        var previous = Displays.SelectedItem as HdrDisplay;
+        var previous = (Displays.SelectedItem as DisplayOption)?.Display;
         string? error = null;
         updatingUi = true;
         try
         {
             var displays = DisplayController.GetDisplays();
-            string? preferred = preferences.MonitorDevicePath;
-            var selected =
-                (preferred is null ? null : displays.Find(display =>
-                    string.Equals(display.DevicePath, preferred, StringComparison.OrdinalIgnoreCase)))
-                ?? (previous is null ? null : displays.Find(display => display.Target == previous.Target &&
-                    string.Equals(display.DevicePath, previous.DevicePath, StringComparison.OrdinalIgnoreCase)))
-                ?? displays.FirstOrDefault(display => display.HdrActive)
-                ?? displays.FirstOrDefault();
-
-            Displays.ItemsSource = displays;
-            Displays.SelectedItem = selected;
-            Displays.IsEnabled = displays.Count > 1;
+            var selected = DisplayController.SelectDisplay(displays, preferences.MonitorDevicePath, previous);
+            var options = displays.Select(display => new DisplayOption(display,
+                display.HdrActive ? display.Name : display.Name + Text("（HDR 未开启）", " (HDR off)"))).ToList();
+            Displays.ItemsSource = options;
+            Displays.SelectedItem = options.Find(option => option.Display == selected);
+            Displays.IsEnabled = options.Count > 1;
         }
         catch (Win32Exception ex)
         {
             Displays.ItemsSource = null;
             Displays.IsEnabled = false;
-            error = $"无法检测显示器（Windows 错误 {ex.NativeErrorCode}）。请刷新后重试。";
+            error = Text($"无法检测显示器（Windows 错误 {ex.NativeErrorCode}）。请刷新后重试。",
+                         $"Could not detect displays (Windows error {ex.NativeErrorCode}). Try refreshing.");
         }
         finally
         {
@@ -152,8 +221,8 @@ public partial class MainWindow : Window
             return;
 
         ApplyPending();
-        if (Displays.SelectedItem is HdrDisplay display)
-            SavePreferences(preferences with { MonitorDevicePath = display.DevicePath });
+        if (Displays.SelectedItem is DisplayOption option)
+            SavePreferences(preferences with { MonitorDevicePath = option.Display.DevicePath });
         SyncBrightness();
     }
 
@@ -161,7 +230,7 @@ public partial class MainWindow : Window
     {
         int? percent = null;
         string status;
-        switch (Displays.SelectedItem)
+        switch ((Displays.SelectedItem as DisplayOption)?.Display)
         {
             case HdrDisplay { HdrActive: true } display:
                 try
@@ -171,14 +240,16 @@ public partial class MainWindow : Window
                 }
                 catch (Win32Exception ex)
                 {
-                    status = $"无法读取白电平（Windows 错误 {ex.NativeErrorCode}）。";
+                    status = Text($"无法读取白电平（Windows 错误 {ex.NativeErrorCode}）。",
+                                  $"Could not read the white level (Windows error {ex.NativeErrorCode}).");
                 }
                 break;
             case HdrDisplay:
-                status = "请先在 Windows 显示设置中为这块屏幕开启 HDR。";
+                status = Text("请先在 Windows 显示设置中为这块屏幕开启 HDR。",
+                              "Turn on HDR for this display in Windows Settings.");
                 break;
             default:
-                status = "未检测到支持 HDR 的活动显示器。";
+                status = Text("未检测到支持 HDR 的活动显示器。", "No active HDR-capable displays were found.");
                 break;
         }
 
@@ -192,11 +263,11 @@ public partial class MainWindow : Window
 
     private void BrightnessChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
-        if (updatingUi || Displays.SelectedItem is not HdrDisplay { HdrActive: true } display)
+        if (updatingUi || Displays.SelectedItem is not DisplayOption { Display.HdrActive: true } option)
             return;
 
         int percent = (int)Math.Round(e.NewValue);
-        pendingWrite = (display, percent);
+        pendingWrite = (option.Display, percent);
         BrightnessValue.Text = $"{percent}%";
         DisplayStatus.Text = FormatWhiteLevel(percent);
         writeDelay.Stop();
@@ -226,84 +297,39 @@ public partial class MainWindow : Window
         }
         catch (Win32Exception ex)
         {
-            error = $"无法应用亮度（Windows 错误 {ex.NativeErrorCode}）。请检查 HDR 状态后重试。";
+            error = Text($"无法应用亮度（Windows 错误 {ex.NativeErrorCode}）。请检查 HDR 状态后重试。",
+                         $"Could not apply brightness (Windows error {ex.NativeErrorCode}). Check HDR and try again.");
         }
         SyncBrightness(error);
     }
 
-    private static string FormatWhiteLevel(int percent) => $"参考白电平 {DisplayController.ToNits(percent)} 尼特";
+    private string FormatWhiteLevel(int percent) => Text($"参考白电平 {DisplayController.ToNits(percent)} 尼特",
+        $"Reference white level {DisplayController.ToNits(percent)} nits");
 
-    private void ConfigureHotkeys(bool enabled)
+    private nint HandleMessage(nint window, int message, nint wParam, nint lParam, ref bool handled)
     {
-        UnregisterHotkeys();
-        if (enabled && !(RegisterHotKey(hwnd, OpenPanelId, ControlAltNoRepeat, 0x42) &&
-                         RegisterHotKey(hwnd, IncreaseId, ControlAltNoRepeat, 0x21) &&
-                         RegisterHotKey(hwnd, DecreaseId, ControlAltNoRepeat, 0x22)))
+        switch (message)
         {
-            int error = Marshal.GetLastWin32Error();
-            UnregisterHotkeys();
-            HotkeysToggle.IsChecked = false;
-            HotkeyHint.Text = $"无法注册全局快捷键（Windows 错误 {error}）。";
-            SavePreferences(preferences with { HotkeysEnabled = false });
-            return;
-        }
-
-        HotkeysToggle.IsChecked = enabled;
-        HotkeyHint.Text = HotkeyHelp;
-        SavePreferences(preferences with { HotkeysEnabled = enabled });
-    }
-
-    private void UnregisterHotkeys()
-    {
-        UnregisterHotKey(hwnd, OpenPanelId);
-        UnregisterHotKey(hwnd, IncreaseId);
-        UnregisterHotKey(hwnd, DecreaseId);
-    }
-
-    private void SavePreferences(Preferences newPreferences)
-    {
-        if (preferences == newPreferences)
-            return;
-        preferences = newPreferences;
-        if (!preferences.TrySave())
-            HotkeyHint.Text = "无法保存偏好，本次运行仍可使用当前设置。";
-    }
-
-    private IntPtr HandleMessage(IntPtr window, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
-    {
-        if (message == DisplayChangeMessage)
-        {
-            displayChangeDelay.Stop();
-            displayChangeDelay.Start();
-        }
-        if (message == HotkeyMessage && HotkeysToggle.IsChecked == true)
-        {
-            handled = true;
-            int id = wParam.ToInt32();
-            if (id == OpenPanelId)
-                OpenPanel();
-            else if (id is IncreaseId or DecreaseId)
-            {
+            case DisplayChangeMessage:
+                displayChangeDelay.Stop();
+                displayChangeDelay.Start();
+                break;
+            case (int)TrayMessages.OpenPanel:
+                Dispatcher.BeginInvoke(OpenPanel);
+                break;
+            case (int)TrayMessages.AdjustBrightness:
                 RefreshDisplays();
-                Adjust(id == IncreaseId ? BrightnessStep : -BrightnessStep);
-            }
+                Adjust((int)wParam);
+                break;
+            case (int)TrayMessages.Quit:
+                Dispatcher.BeginInvoke(Close);
+                break;
+            default:
+                return 0;
         }
-        return IntPtr.Zero;
+        handled = message != DisplayChangeMessage;
+        return 0;
     }
 
-    private void ExitApp()
-    {
-        ApplyPending();
-        exiting = true;
-        UnregisterHotkeys();
-        Application.Current.Shutdown();
-    }
-
-    [DllImport("user32.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool RegisterHotKey(IntPtr window, int id, uint modifiers, uint key);
-
-    [DllImport("user32.dll")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool UnregisterHotKey(IntPtr window, int id);
+    private sealed record DisplayOption(HdrDisplay Display, string Label);
 }

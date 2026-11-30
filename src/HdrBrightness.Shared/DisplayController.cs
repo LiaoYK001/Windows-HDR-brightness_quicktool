@@ -6,10 +6,7 @@ using System.Runtime.InteropServices;
 namespace HdrBrightness;
 
 internal sealed record HdrDisplay(DisplayController.Target Target, string? DevicePath,
-    string Name, bool HdrActive)
-{
-    public string Label => HdrActive ? Name : $"{Name}（HDR 未开启）";
-}
+    string Name, bool HdrActive);
 
 internal static class DisplayController
 {
@@ -44,7 +41,7 @@ internal static class DisplayController
             int sourceResult = DisplayConfigGetDeviceInfo(ref source);
             string displayId = sourceResult == 0 && !string.IsNullOrWhiteSpace(source.DeviceName)
                 ? source.DeviceName.Replace(@"\\.\", "", StringComparison.Ordinal)
-                : $"屏幕 {displays.Count + 1}";
+                : $"#{displays.Count + 1}";
             string label = string.IsNullOrWhiteSpace(monitor.FriendlyName)
                 ? displayId : $"{monitor.FriendlyName} · {displayId}";
             // Cloned targets can share a source name, even for identical monitor models.
@@ -54,6 +51,14 @@ internal static class DisplayController
         }
         return displays;
     }
+
+    public static HdrDisplay? SelectDisplay(List<HdrDisplay> displays, string? preferred, HdrDisplay? previous = null) =>
+        (preferred is null ? null : displays.Find(display =>
+            string.Equals(display.DevicePath, preferred, StringComparison.OrdinalIgnoreCase)))
+        ?? (previous is null ? null : displays.Find(display => display.Target == previous.Target &&
+            string.Equals(display.DevicePath, previous.DevicePath, StringComparison.OrdinalIgnoreCase)))
+        ?? displays.Find(display => display.HdrActive)
+        ?? (displays.Count == 0 ? null : displays[0]);
 
     public static int ReadBrightness(HdrDisplay display)
     {

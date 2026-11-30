@@ -1,10 +1,9 @@
 <Window x:Class="HdrBrightness.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="HDR 亮度快捷工具" Icon="Brightness.ico" Width="448"
+        Icon="Brightness.ico" Width="464"
         ResizeMode="CanMinimize" SizeToContent="Height" WindowStartupLocation="CenterScreen"
-        FontFamily="Segoe UI, Microsoft YaHei UI" FontSize="14"
-        Language="zh-CN" UseLayoutRounding="True">
+        FontFamily="Segoe UI, Microsoft YaHei UI" FontSize="14" UseLayoutRounding="True">
     <Window.Resources>
         <Style x:Key="Card" TargetType="Border">
             <Setter Property="CornerRadius" Value="8" />
@@ -26,15 +25,14 @@
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
-            <TextBlock Text="SDR 内容亮度" FontSize="25" FontWeight="SemiBold"
-                       VerticalAlignment="Center" />
-            <Button Grid.Column="1" Content="刷新" Click="RefreshClicked"
-                    AutomationProperties.Name="刷新 HDR 显示器" VerticalAlignment="Center" />
+            <TextBlock x:Name="Heading" FontSize="23" FontWeight="SemiBold" VerticalAlignment="Center" />
+            <Button x:Name="RefreshButton" Grid.Column="1" Margin="8,0,0,0"
+                    Click="RefreshClicked" VerticalAlignment="Center" />
         </Grid>
 
         <Border Style="{StaticResource Card}">
             <StackPanel>
-                <TextBlock x:Name="DisplayLabel" Text="HDR 显示器" FontWeight="SemiBold" />
+                <TextBlock x:Name="DisplayLabel" FontWeight="SemiBold" />
                 <ComboBox x:Name="Displays" Margin="0,7,0,17" HorizontalContentAlignment="Left"
                           DisplayMemberPath="Label" SelectionChanged="DisplayChanged"
                           AutomationProperties.LabeledBy="{Binding ElementName=DisplayLabel}" />
@@ -44,8 +42,8 @@
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
-                    <TextBlock Text="白电平" FontWeight="SemiBold" VerticalAlignment="Center" />
-                    <TextBlock x:Name="BrightnessValue" Grid.Column="1" Text="—"
+                    <TextBlock x:Name="WhiteLevelLabel" FontWeight="SemiBold" VerticalAlignment="Center" />
+                    <TextBlock x:Name="BrightnessValue" Grid.Column="1"
                                FontSize="19" FontWeight="SemiBold" VerticalAlignment="Center" />
                 </Grid>
 
@@ -55,14 +53,11 @@
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
-                    <Button x:Name="DimButton" Content="−" Width="36" Click="DimClicked"
-                            AutomationProperties.Name="降低亮度 5%" />
+                    <Button x:Name="DimButton" Content="−" Width="36" Click="DimClicked" />
                     <Slider x:Name="BrightnessSlider" Grid.Column="1" Margin="12,0" Minimum="0" Maximum="100"
                             TickFrequency="1" IsSnapToTickEnabled="True" IsMoveToPointEnabled="True"
-                            SmallChange="1" LargeChange="5" VerticalAlignment="Center"
-                            ValueChanged="BrightnessChanged" AutomationProperties.Name="SDR 内容亮度百分比" />
-                    <Button x:Name="BrightenButton" Grid.Column="2" Content="+" Width="36"
-                            Click="BrightenClicked" AutomationProperties.Name="提高亮度 5%" />
+                            SmallChange="1" LargeChange="5" VerticalAlignment="Center" ValueChanged="BrightnessChanged" />
+                    <Button x:Name="BrightenButton" Grid.Column="2" Content="+" Width="36" Click="BrightenClicked" />
                 </Grid>
                 <TextBlock x:Name="DisplayStatus" Margin="0,10,0,0" MinHeight="17"
                            Style="{StaticResource Secondary}" AutomationProperties.LiveSetting="Polite" />
@@ -71,17 +66,29 @@
 
         <Border Style="{StaticResource Card}" Margin="0,10,0,0">
             <StackPanel>
-                <CheckBox x:Name="HotkeysToggle" Content="启用全局快捷键" FontWeight="SemiBold"
-                          Click="HotkeysClicked" />
-                <TextBlock x:Name="HotkeyHint" Margin="0,6,0,0" Style="{StaticResource Secondary}"
-                           Text="Ctrl+Alt+B 打开 · Ctrl+Alt+PageUp / PageDown 调节"
+                <CheckBox x:Name="HotkeysToggle" FontWeight="SemiBold" Click="HotkeysClicked" />
+                <TextBlock x:Name="HotkeyHint" Margin="0,4,0,0" Style="{StaticResource Secondary}"
                            AutomationProperties.LiveSetting="Polite" />
+                <CheckBox x:Name="StartupToggle" Margin="0,12,0,0" FontWeight="SemiBold" Click="StartupClicked" />
+                <TextBlock x:Name="StartupHint" Margin="0,4,0,0" Style="{StaticResource Secondary}"
+                           AutomationProperties.LiveSetting="Polite" />
+                <DockPanel Margin="0,12,0,0">
+                    <ComboBox x:Name="InterfaceLanguage" DockPanel.Dock="Right" MinWidth="112"
+                              SelectionChanged="LanguageChanged"
+                              AutomationProperties.LabeledBy="{Binding ElementName=LanguageLabel}">
+                        <ComboBoxItem Content="简体中文" />
+                        <ComboBoxItem Content="English" />
+                    </ComboBox>
+                    <TextBlock x:Name="LanguageLabel" FontWeight="SemiBold" VerticalAlignment="Center" />
+                </DockPanel>
+                <TextBlock x:Name="SettingsStatus" Margin="0,8,0,0" Style="{StaticResource Secondary}"
+                           Visibility="Collapsed" AutomationProperties.LiveSetting="Polite" />
             </StackPanel>
         </Border>
 
-        <DockPanel Margin="0,10,0,0" LastChildFill="True">
-            <Button DockPanel.Dock="Right" Content="退出" Click="ExitClicked" />
-            <TextBlock Text="关闭窗口后可从系统托盘打开" Margin="0,0,10,0"
+        <DockPanel Margin="0,10,0,0">
+            <Button x:Name="ExitButton" DockPanel.Dock="Right" Click="ExitClicked" />
+            <TextBlock x:Name="TrayHint" Margin="0,0,10,0"
                        VerticalAlignment="Center" Style="{StaticResource Secondary}" />
         </DockPanel>
     </StackPanel>

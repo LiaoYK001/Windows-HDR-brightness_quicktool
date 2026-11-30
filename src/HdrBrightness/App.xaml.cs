@@ -1,44 +1,35 @@
 using System;
-using System.Threading;
+using System.Diagnostics;
+using System.IO;
 using System.Windows;
 
 namespace HdrBrightness;
 
 public partial class App : Application
 {
-    private const string InstanceName = @"Local\WindowsHdrBrightnessQuicktool";
-    private Mutex? instance;
-    private EventWaitHandle? activateEvent;
-    private RegisteredWaitHandle? activationWait;
-
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
-        bool startInTray = Array.Exists(e.Args, arg => arg == "--tray");
-        activateEvent = new EventWaitHandle(false, EventResetMode.AutoReset, InstanceName + ".Activate");
-        instance = new Mutex(false, InstanceName, out bool firstInstance);
-        if (!firstInstance)
+        if (!Array.Exists(e.Args, arg => arg == TrayMessages.PanelArgument))
         {
-            if (!startInTray)
-                activateEvent.Set();
+            if (File.Exists(StartupRegistration.LauncherPath))
+                Process.Start(StartupRegistration.LauncherPath)?.Dispose();
             Shutdown();
             return;
         }
 
-        var window = new MainWindow();
-        MainWindow = window;
-        activationWait = ThreadPool.RegisterWaitForSingleObject(activateEvent,
-            (_, _) => Dispatcher.BeginInvoke(window.OpenPanel), null, Timeout.Infinite, false);
+        nint tray = TrayMessages.FindHost();
+        if (tray == 0)
+        {
+            Shutdown();
+            return;
+        }
 
-        if (!startInTray)
-            window.OpenPanel();
-    }
-
-    protected override void OnExit(ExitEventArgs e)
-    {
-        activationWait?.Unregister(null);
-        activateEvent?.Dispose();
-        instance?.Dispose();
-        base.OnExit(e);
+        var panel = new MainWindow(tray);
+        MainWindow = panel;
+        if (panel.RegisterWithTray())
+            panel.OpenPanel();
+        else
+            Shutdown();
     }
 }

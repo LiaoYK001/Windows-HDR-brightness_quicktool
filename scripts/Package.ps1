@@ -2,7 +2,7 @@
 [CmdletBinding()]
 param(
     [ValidateSet('win-x64', 'win-arm64')]
-    [string[]] $Runtime = @('win-x64', 'win-arm64'),
+    [string[]] $Runtime,
     [string] $ExpectedTag
 )
 
@@ -10,7 +10,14 @@ $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 $repository = Split-Path -Parent $PSScriptRoot
 $project = Join-Path $repository 'src/HdrBrightness/HdrBrightness.csproj'
-$projectXml = [xml] (Get-Content -LiteralPath $project -Raw)
+$trayProject = Join-Path $repository 'src/HdrBrightness.Tray/HdrBrightness.Tray.csproj'
+$versionFile = Join-Path $repository 'src/Directory.Build.props'
+$projectXml = [xml] (Get-Content -LiteralPath $versionFile -Raw)
+if (!$Runtime) {
+    $architecture = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToLowerInvariant()
+    if ($architecture -notin @('x64', 'arm64')) { throw "Unsupported Windows architecture $architecture." }
+    $Runtime = @("win-$architecture")
+}
 $version = $projectXml.Project.PropertyGroup.Version
 if ($ExpectedTag -and $ExpectedTag -cne "v$version") {
     throw "Tag '$ExpectedTag' does not match the project version v$version."
@@ -30,7 +37,9 @@ try {
             '-p:DebugType=none'
             '-p:DebugSymbols=false'
         )
-        dotnet publish $project -c Release -r $target --self-contained -o $publish @options
+        dotnet publish $project -c Release -r $target --self-contained -o $publish -warnaserror @options
+        $tray = Join-Path $staging "tray-$target"
+        dotnet publish $trayProject -c Release -r $target -o $tray -warnaserror
 
         $assetFile = Join-Path (Split-Path -Parent $project) 'obj/project.assets.json'
         $assets = Get-Content -LiteralPath $assetFile -Raw | ConvertFrom-Json -AsHashtable
@@ -58,7 +67,8 @@ try {
         $archiveName = "HdrBrightness-v$version-$target.zip"
         $stagedArchive = Join-Path $staging $archiveName
         Compress-Archive -LiteralPath @(
-            (Join-Path $publish 'HdrBrightness.exe'),
+            (Join-Path $tray 'HdrBrightness.exe'),
+            (Join-Path $publish 'HdrBrightness.Panel.exe'),
             (Join-Path $repository 'LICENSE'),
             $notices
         ) -DestinationPath $stagedArchive

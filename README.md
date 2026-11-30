@@ -5,7 +5,7 @@
 ## 使用
 
 1. 为要调节的屏幕开启 Windows HDR。
-2. 从 [GitHub Releases](https://github.com/LiaoYK001/Windows-HDR-brightness_quicktool/releases) 下载与系统架构匹配的 `win-x64` 或 `win-arm64` ZIP，解压并运行 `HdrBrightness.exe`。发行包自带 .NET 运行时，可用普通用户权限运行。
+2. 从 [GitHub Releases](https://github.com/LiaoYK001/Windows-HDR-brightness_quicktool/releases) 下载与系统架构匹配的 `win-x64` 或 `win-arm64` ZIP，解压整个 ZIP，再运行 `HdrBrightness.exe`。同目录的 `HdrBrightness.Panel.exe` 会按需启动。发行包自带运行时，可用普通用户权限运行。
 3. 只有一块 HDR 屏幕时会自动选中。多屏时从列表选择，程序会记住上次明确选择的屏幕。HDR 未开启的屏幕也会列出，开启后点击「刷新」即可调节。
 4. 拖动滑块，或用两侧的按钮以 5 个百分点为步长调节。关闭窗口后，从系统托盘重新打开，或再次运行 EXE 唤出窗口。用面板或托盘菜单中的「退出」结束程序。
 
@@ -21,7 +21,15 @@
 | `Ctrl + Alt + Page Up` | 增加 5 个百分点 |
 | `Ctrl + Alt + Page Down` | 减少 5 个百分点 |
 
-如需随登录启动，把程序的快捷方式放进 `shell:startup`，并在快捷方式目标的 EXE 路径后附加 `--tray`，启动时便会直接进入托盘。
+### 登录启动与语言
+
+在面板勾选「随 Windows 登录启动」，下次登录时程序会直接进入系统托盘。默认关闭，设置仅作用于当前 Windows 用户。请把解压后的程序保存在固定路径。升级前，先从托盘菜单退出旧版本，再解压新版本。如果你曾为旧版手动添加启动快捷方式，可以在新版勾选自启后从启动文件夹移除旧快捷方式。
+
+在「界面语言」选择 **English**，面板和托盘菜单会立即切换。默认使用简体中文，选择会保留到下次启动。
+
+### 后台占用
+
+托盘和亮度面板使用两个进程。关闭面板后，Windows 会回收界面进程的内存。托盘仅等待 Windows 消息，在点击、快捷键或打开面板时处理相应操作。Windows 11 x64 实机空闲对比中，托盘工作集从 v0.1.0 的 225 MiB 降到 v1.1 的 15 MiB，两个版本在 60 秒内均未记录到 CPU 时间增长。
 
 ## 兼容性
 
@@ -32,20 +40,20 @@
 
 ## 从源码构建
 
-构建需要 Windows 和 .NET 10 SDK。[下载 SDK](https://dotnet.microsoft.com/download/dotnet/10.0)
+构建需要 Windows、.NET 10 SDK 以及带 C++ 桌面开发工作负载的 Visual Studio 2022 或更新版本。[下载 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) · [.NET Native AOT 构建要求](https://learn.microsoft.com/dotnet/core/deploying/native-aot/?tabs=windows)
 
 ```powershell
 dotnet build src/HdrBrightness/HdrBrightness.csproj -c Release
-dotnet run --project src/HdrBrightness/HdrBrightness.csproj
+dotnet build src/HdrBrightness.Tray/HdrBrightness.Tray.csproj -c Release
 ```
 
-使用 PowerShell 7.3 或更新版本打包，默认生成 x64 和 ARM64。
+使用 PowerShell 7.3 或更新版本打包，默认采用当前系统的架构。要指定架构，可传入 `-Runtime win-x64` 或 `-Runtime win-arm64`，并使用对应的 C++ 构建工具。
 
 ```powershell
 pwsh -File scripts/Package.ps1
 ```
 
-ZIP 输出到 `artifacts/`。GitHub Actions 在推送到 `main` 或发起拉取请求时构建。推送 `v*` 版本标签会打包并创建预发行版，版本号须与项目文件一致。
+ZIP 输出到 `artifacts/`。GitHub Actions 在推送到 `main` 或发起拉取请求时构建 x64 和 ARM64。推送 `v*` 版本标签会创建正式发行版，版本号须与 `src/Directory.Build.props` 一致。
 
 ## 实现参考
 
