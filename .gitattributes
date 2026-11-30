@@ -1,2 +1,3 @@
-# Auto detect text files and perform LF normalization
-* text=auto
+# Keep text files consistent across checkouts.
+* text=auto eol=lf
+*.ico binary

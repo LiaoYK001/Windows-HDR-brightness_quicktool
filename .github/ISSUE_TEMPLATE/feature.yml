@@ -1,0 +1,10 @@
+name: 功能建议
+description: 提出新的使用场景或交互改进
+body:
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 你希望解决什么问题？
+      description: 请描述当前遇到的困难和期望的行为。
+    validations:
+      required: true

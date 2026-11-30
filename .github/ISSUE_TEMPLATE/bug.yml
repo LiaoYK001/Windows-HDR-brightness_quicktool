@@ -1,0 +1,17 @@
+name: 报告问题
+description: 报告屏幕检测、亮度、托盘或快捷键故障
+body:
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤和实际结果
+      description: 如有界面错误码，请一并提供。
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: 环境
+      description: 请提供工具版本、Windows 版本（winver）、显卡和显示器型号，以及目标屏幕的 HDR 状态。
+    validations:
+      required: true
