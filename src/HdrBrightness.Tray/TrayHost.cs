@@ -12,6 +12,7 @@ internal sealed unsafe partial class TrayHost
     private const uint WmClose = 0x0010;
     private const uint WmDestroy = 0x0002;
     private const uint WmHotkey = 0x0312;
+    private const uint WmLeftButtonUp = 0x0202;
     private const uint WmContextMenu = 0x007B;
     private const uint NinSelect = 0x0400;
     private const uint NinKeySelect = 0x0401;
@@ -230,6 +231,7 @@ internal sealed unsafe partial class TrayHost
             case TrayCallback:
                 switch ((uint)lParam & 0xFFFF)
                 {
+                    case WmLeftButtonUp:
                     case NinSelect:
                     case NinKeySelect:
                         host.OpenPanel();
